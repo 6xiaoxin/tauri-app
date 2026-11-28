@@ -16,6 +16,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
+aes-gcm = "0.10"
+base64 = "0.22"
+flate2 = "1.1"
+getrandom = "0.3"
+sha2 = "0.10"
+walkdir = "2.5"
 
 [dependencies]
 tauri = { version = "2.11.5", features = ["tray-icon"] }
@@ -24,3 +30,12 @@ serde_json = "1.0.151"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+aes-gcm = "0.10"
+flate2 = "1.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

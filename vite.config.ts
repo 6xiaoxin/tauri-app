@@ -7,7 +7,11 @@ import Components from 'unplugin-vue-components/vite'
 import { NaiveUiResolver } from 'unplugin-vue-components/resolvers'
 import { defineConfig } from 'vite'
 
+import { vitePluginObfuscate } from './build/vite-plugin-obfuscate'
+
 const tauriDevHost = process.env['TAURI_DEV_HOST']
+const disableObfuscate = process.env['VITE_DISABLE_OBFUSCATE'] === 'true'
+const obfuscateVendor = process.env['VITE_OBFUSCATE_ALL'] === 'true'
 
 export default defineConfig({
   plugins: [
@@ -25,10 +29,42 @@ export default defineConfig({
       resolvers: [NaiveUiResolver()],
     }),
     tailwindcss(),
+    vitePluginObfuscate({
+      disabled: disableObfuscate,
+      obfuscateVendor,
+    }),
   ],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  build: {
+    sourcemap: false,
+    minify: 'terser',
+    terserOptions: {
+      compress: {
+        drop_console: true,
+        drop_debugger: true,
+        passes: 2,
+      },
+      format: {
+        comments: false,
+      },
+      mangle: true,
+    },
+    rolldownOptions: {
+      output: {
+        comments: false,
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              test: /node_modules/,
+            },
+          ],
+        },
+      },
     },
   },
   clearScreen: false,
