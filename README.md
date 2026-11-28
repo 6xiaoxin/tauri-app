@@ -36,10 +36,13 @@ pnpm tauri dev
 3. 创建并推送同版本标签，例如 `git tag v0.2.0 && git push origin v0.2.0`。
 4. GitHub Actions 会构建 Windows 安装包、生成签名更新清单并发布 GitHub Release。
 
-更新签名私钥和密码保存在 GitHub Actions Secrets 中。本机备份位于
-`C:\Users\jiyux\.tauri\tauri-app.key`，密码使用当前 Windows 用户的 DPAPI 加密后保存在
-`C:\Users\jiyux\.tauri\tauri-app.key-password.xml`。请妥善备份，丢失后现有客户端将无法验证
-后续更新。
+更新签名私钥和密码仅保存在受保护的 GitHub Environment (`release`) Secrets 中，本机与离线备份应通过密码管理器或加密离线介质妥善保存，严禁将本机路径、密码或私钥内容写入仓库文档。私钥丢失后，现有客户端将无法验证后续更新。
+
+## 安全约定
+
+- **生产接口与 CSP**：生产环境必须通过 `VITE_API_BASE_URL` 配置 `https://` 后端地址；正式上线前应将 `src-tauri/tauri.conf.json` 中 `app.security.csp` 的 `connect-src` 从宽泛的 `https:` 收窄至具体的生产 API 域名。
+- **凭证存储**：禁止使用 `pinia-plugin-persistedstate`（明文 `localStorage`）持久化 Token 或其他敏感凭证，敏感凭证应交由 Rust 侧写入系统凭据库。
+- **发布审批**：建议在 GitHub 仓库为 `release` Environment 配置 Required Reviewers 人工审批，确认构建产物无误后再由 Draft Release 正式对外发布。
 
 首次克隆后，`pnpm install` 会通过 `prepare` 自动安装 Husky Git hooks。
 

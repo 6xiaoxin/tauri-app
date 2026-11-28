@@ -6,10 +6,20 @@ use tauri::{
 
 pub mod encrypted_assets;
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+#[cfg(not(dev))]
+fn sanitize_runtime_env() {
+    const BLOCKED_ENV_VARS: [&str; 3] = [
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+        "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+    ];
+
+    for key in BLOCKED_ENV_VARS {
+        // SAFETY: Invoked at process startup before Tauri or any worker threads are spawned.
+        unsafe {
+            std::env::remove_var(key);
+        }
+    }
 }
 
 #[tauri::command]
@@ -19,6 +29,9 @@ fn exit_app(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(not(dev))]
+    sanitize_runtime_env();
+
     #[cfg(not(dev))]
     let context = tauri::generate_context!(assets = encrypted_assets::EncryptedAssets::load());
     #[cfg(dev)]
@@ -74,7 +87,7 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![exit_app, greet])
+        .invoke_handler(tauri::generate_handler![exit_app])
         .run(context)
         .expect("error while running tauri application");
 }

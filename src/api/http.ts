@@ -6,7 +6,7 @@ import axios, {
 } from 'axios'
 
 import type { ApiErrorPayload } from '@/types/api'
-import { getApiBaseUrl } from '@/utils/env'
+import { getApiBaseUrl, isSecureProductionUrl } from '@/utils/env'
 
 export class ApiError extends Error {
   public readonly code: number | null
@@ -30,7 +30,21 @@ function createHttpClient(): AxiosInstance {
   })
 
   client.interceptors.request.use(
-    (config: InternalAxiosRequestConfig): InternalAxiosRequestConfig => config,
+    (config: InternalAxiosRequestConfig): InternalAxiosRequestConfig | Promise<never> => {
+      if (import.meta.env.PROD) {
+        const resolvedUrl = resolveRequestUrl(config)
+        if (!isSecureProductionUrl(resolvedUrl)) {
+          return Promise.reject(
+            new ApiError({
+              code: null,
+              message: '生产环境仅允许 HTTPS 接口请求',
+              status: null,
+            }),
+          )
+        }
+      }
+      return config
+    },
   )
 
   client.interceptors.response.use(
@@ -39,6 +53,24 @@ function createHttpClient(): AxiosInstance {
   )
 
   return client
+}
+
+function resolveRequestUrl(config: InternalAxiosRequestConfig): string {
+  const rawUrl = config.url ?? ''
+  if (rawUrl.includes('://')) {
+    return rawUrl
+  }
+
+  const baseUrl = config.baseURL ?? ''
+  if (baseUrl.length === 0) {
+    return rawUrl
+  }
+
+  try {
+    return new URL(rawUrl, baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`).toString()
+  } catch {
+    return ''
+  }
 }
 
 function normalizeApiError(error: unknown): ApiError {

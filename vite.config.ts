@@ -12,6 +12,11 @@ import { vitePluginObfuscate } from './build/vite-plugin-obfuscate'
 const tauriDevHost = process.env['TAURI_DEV_HOST']
 const disableObfuscate = process.env['VITE_DISABLE_OBFUSCATE'] === 'true'
 const obfuscateVendor = process.env['VITE_OBFUSCATE_ALL'] === 'true'
+const isCi = process.env['CI'] === 'true'
+
+if (isCi && disableObfuscate) {
+  throw new Error('VITE_DISABLE_OBFUSCATE cannot be enabled in CI builds')
+}
 
 export default defineConfig({
   plugins: [

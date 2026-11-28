@@ -3,13 +3,26 @@ use aes_gcm::{
     aead::{Aead, Payload},
 };
 use flate2::read::DeflateDecoder;
-use std::{borrow::Cow, collections::HashMap, hint::black_box, io::Read as _};
+use std::{borrow::Cow, collections::HashMap, fmt, hint::black_box, io::Read as _};
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
+use zeroize::Zeroize as _;
 
 #[cfg_attr(dev, allow(dead_code))]
-const BUNDLE_MAGIC: &[u8; 4] = b"TAE1";
+const BUNDLE_MAGIC: &[u8; 4] = &[0x89, 0x54, 0x41, 0x01];
 #[cfg_attr(dev, allow(dead_code))]
-const MANIFEST_AAD: &[u8] = b"TAE1-MANIFEST";
+const MANIFEST_AAD: &[u8] = &[
+    0x9c, 0x13, 0x4e, 0xa7, 0x55, 0x02, 0xd8, 0x61, 0x3b, 0xf0, 0x24, 0x7a,
+];
+
+#[cfg_attr(dev, allow(dead_code))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AssetError(u8);
+
+impl fmt::Debug for AssetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "E{:02}", self.0)
+    }
+}
 
 #[cfg(not(dev))]
 mod generated {
@@ -45,37 +58,68 @@ fn derive_key(share_a: &[u8; 32], share_b: &[u8; 32], share_c: &[u8; 32]) -> [u8
 }
 
 #[cfg_attr(dev, allow(dead_code))]
-fn read_u32(slice: &[u8], cursor: &mut usize) -> Result<usize, String> {
-    let end = cursor
-        .checked_add(4)
-        .ok_or_else(|| String::from("integer overflow while reading u32"))?;
-    let bytes = slice
-        .get(*cursor..end)
-        .ok_or_else(|| String::from("unexpected end of manifest while reading u32"))?;
+fn read_u32(slice: &[u8], cursor: &mut usize) -> Result<usize, AssetError> {
+    let end = cursor.checked_add(4).ok_or(AssetError(1))?;
+    let bytes = slice.get(*cursor..end).ok_or(AssetError(2))?;
     *cursor = end;
-    let arr: [u8; 4] = bytes
-        .try_into()
-        .map_err(|_| String::from("invalid u32 slice length"))?;
+    let arr: [u8; 4] = bytes.try_into().map_err(|_| AssetError(3))?;
     Ok(u32::from_le_bytes(arr) as usize)
 }
 
 #[cfg_attr(dev, allow(dead_code))]
-fn read_bytes<'a>(slice: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8], String> {
-    let end = cursor
-        .checked_add(len)
-        .ok_or_else(|| String::from("integer overflow while reading bytes"))?;
-    let bytes = slice
-        .get(*cursor..end)
-        .ok_or_else(|| String::from("unexpected end of manifest while reading bytes"))?;
+fn read_bytes<'a>(slice: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8], AssetError> {
+    let end = cursor.checked_add(len).ok_or(AssetError(4))?;
+    let bytes = slice.get(*cursor..end).ok_or(AssetError(5))?;
     *cursor = end;
     Ok(bytes)
 }
 
 #[cfg_attr(dev, allow(dead_code))]
-fn read_string(slice: &[u8], cursor: &mut usize) -> Result<String, String> {
+fn read_string(slice: &[u8], cursor: &mut usize) -> Result<String, AssetError> {
     let len = read_u32(slice, cursor)?;
     let bytes = read_bytes(slice, cursor, len)?;
-    String::from_utf8(bytes.to_vec()).map_err(|e| format!("invalid UTF-8 string in manifest: {e}"))
+    String::from_utf8(bytes.to_vec()).map_err(|_| AssetError(6))
+}
+
+#[cfg_attr(dev, allow(dead_code))]
+fn parse_manifest(
+    manifest_plain: &[u8],
+    payload_offset: usize,
+    bundle_len: usize,
+) -> Result<(HashMap<String, AssetEntry>, Vec<String>), AssetError> {
+    let mut cursor = 0usize;
+    let entry_count = read_u32(manifest_plain, &mut cursor)?;
+    let mut entries = HashMap::with_capacity(entry_count);
+
+    for _ in 0..entry_count {
+        let asset_key = read_string(manifest_plain, &mut cursor)?;
+        let nonce_slice = read_bytes(manifest_plain, &mut cursor, 12)?;
+        let nonce: [u8; 12] = nonce_slice.try_into().map_err(|_| AssetError(7))?;
+        let offset = read_u32(manifest_plain, &mut cursor)?;
+        let len = read_u32(manifest_plain, &mut cursor)?;
+
+        let entry_end = payload_offset
+            .checked_add(offset)
+            .and_then(|start| start.checked_add(len))
+            .ok_or(AssetError(8))?;
+        if entry_end > bundle_len {
+            return Err(AssetError(9));
+        }
+
+        entries.insert(asset_key, AssetEntry { nonce, offset, len });
+    }
+
+    let hash_count = read_u32(manifest_plain, &mut cursor)?;
+    let mut csp_script_hashes = Vec::with_capacity(hash_count);
+    for _ in 0..hash_count {
+        csp_script_hashes.push(read_string(manifest_plain, &mut cursor)?);
+    }
+
+    if cursor != manifest_plain.len() {
+        return Err(AssetError(10));
+    }
+
+    Ok((entries, csp_script_hashes))
 }
 
 impl EncryptedAssets {
@@ -87,7 +131,7 @@ impl EncryptedAssets {
             &generated::KEY_SHARE_C,
             Cow::Borrowed(generated::ENCRYPTED_BUNDLE),
         )
-        .expect("failed to load encrypted application assets")
+        .expect("E00")
     }
 
     #[cfg_attr(dev, allow(dead_code))]
@@ -96,34 +140,25 @@ impl EncryptedAssets {
         share_b: &[u8; 32],
         share_c: &[u8; 32],
         bundle: Cow<'static, [u8]>,
-    ) -> Result<Self, String> {
-        let header = bundle
-            .get(0..20)
-            .ok_or_else(|| String::from("encrypted asset bundle header is truncated"))?;
+    ) -> Result<Self, AssetError> {
+        let header = bundle.get(0..20).ok_or(AssetError(11))?;
         if &header[0..4] != BUNDLE_MAGIC {
-            return Err(String::from("invalid encrypted asset bundle magic"));
+            return Err(AssetError(12));
         }
 
-        let manifest_nonce: [u8; 12] = header[4..16]
-            .try_into()
-            .map_err(|_| String::from("invalid manifest nonce length"))?;
-        let manifest_len_bytes: [u8; 4] = header[16..20]
-            .try_into()
-            .map_err(|_| String::from("invalid manifest length field"))?;
+        let manifest_nonce: [u8; 12] = header[4..16].try_into().map_err(|_| AssetError(13))?;
+        let manifest_len_bytes: [u8; 4] = header[16..20].try_into().map_err(|_| AssetError(14))?;
         let manifest_len = u32::from_le_bytes(manifest_len_bytes) as usize;
 
-        let payload_offset = 20usize
-            .checked_add(manifest_len)
-            .ok_or_else(|| String::from("manifest length overflow"))?;
-        let manifest_ciphertext = bundle
-            .get(20..payload_offset)
-            .ok_or_else(|| String::from("encrypted manifest is truncated"))?;
+        let payload_offset = 20usize.checked_add(manifest_len).ok_or(AssetError(15))?;
+        let manifest_ciphertext = bundle.get(20..payload_offset).ok_or(AssetError(16))?;
 
-        let key = derive_key(share_a, share_b, share_c);
-        let cipher = Aes256Gcm::new_from_slice(&key)
-            .map_err(|e| format!("failed to initialize AES-256-GCM cipher: {e}"))?;
+        let mut key = derive_key(share_a, share_b, share_c);
+        let cipher_res = Aes256Gcm::new_from_slice(&key);
+        key.zeroize();
+        let cipher = cipher_res.map_err(|_| AssetError(17))?;
 
-        let manifest_plain = cipher
+        let mut manifest_plain = cipher
             .decrypt(
                 Nonce::from_slice(&manifest_nonce),
                 Payload {
@@ -131,43 +166,11 @@ impl EncryptedAssets {
                     aad: MANIFEST_AAD,
                 },
             )
-            .map_err(|_| String::from("failed to decrypt asset manifest"))?;
+            .map_err(|_| AssetError(18))?;
 
-        let mut cursor = 0usize;
-        let entry_count = read_u32(&manifest_plain, &mut cursor)?;
-        let mut entries = HashMap::with_capacity(entry_count);
-
-        for _ in 0..entry_count {
-            let asset_key = read_string(&manifest_plain, &mut cursor)?;
-            let nonce_slice = read_bytes(&manifest_plain, &mut cursor, 12)?;
-            let nonce: [u8; 12] = nonce_slice
-                .try_into()
-                .map_err(|_| String::from("invalid entry nonce length"))?;
-            let offset = read_u32(&manifest_plain, &mut cursor)?;
-            let len = read_u32(&manifest_plain, &mut cursor)?;
-
-            let entry_end = payload_offset
-                .checked_add(offset)
-                .and_then(|start| start.checked_add(len))
-                .ok_or_else(|| String::from("asset payload bounds overflow"))?;
-            if entry_end > bundle.len() {
-                return Err(format!(
-                    "asset `{asset_key}` exceeds encrypted bundle bounds"
-                ));
-            }
-
-            entries.insert(asset_key, AssetEntry { nonce, offset, len });
-        }
-
-        let hash_count = read_u32(&manifest_plain, &mut cursor)?;
-        let mut csp_script_hashes = Vec::with_capacity(hash_count);
-        for _ in 0..hash_count {
-            csp_script_hashes.push(read_string(&manifest_plain, &mut cursor)?);
-        }
-
-        if cursor != manifest_plain.len() {
-            return Err(String::from("unexpected trailing bytes in asset manifest"));
-        }
+        let parsed = parse_manifest(&manifest_plain, payload_offset, bundle.len());
+        manifest_plain.zeroize();
+        let (entries, csp_script_hashes) = parsed?;
 
         Ok(Self {
             cipher,
@@ -179,20 +182,15 @@ impl EncryptedAssets {
     }
 
     #[cfg_attr(dev, allow(dead_code))]
-    fn decrypt_entry(&self, key: &str, entry: &AssetEntry) -> Result<Vec<u8>, String> {
+    fn decrypt_entry(&self, key: &str, entry: &AssetEntry) -> Result<Vec<u8>, AssetError> {
         let start = self
             .payload_offset
             .checked_add(entry.offset)
-            .ok_or_else(|| String::from("asset offset overflow"))?;
-        let end = start
-            .checked_add(entry.len)
-            .ok_or_else(|| String::from("asset range overflow"))?;
-        let ciphertext = self
-            .bundle
-            .get(start..end)
-            .ok_or_else(|| String::from("asset ciphertext out of bounds"))?;
+            .ok_or(AssetError(19))?;
+        let end = start.checked_add(entry.len).ok_or(AssetError(20))?;
+        let ciphertext = self.bundle.get(start..end).ok_or(AssetError(21))?;
 
-        let compressed = self
+        let mut compressed = self
             .cipher
             .decrypt(
                 Nonce::from_slice(&entry.nonce),
@@ -201,13 +199,13 @@ impl EncryptedAssets {
                     aad: key.as_bytes(),
                 },
             )
-            .map_err(|_| format!("failed to decrypt asset `{key}`"))?;
+            .map_err(|_| AssetError(22))?;
 
         let mut decoder = DeflateDecoder::new(compressed.as_slice());
         let mut plain = Vec::new();
-        decoder
-            .read_to_end(&mut plain)
-            .map_err(|e| format!("failed to decompress asset `{key}`: {e}"))?;
+        let decode_res = decoder.read_to_end(&mut plain);
+        compressed.zeroize();
+        decode_res.map_err(|_| AssetError(23))?;
         Ok(plain)
     }
 }

@@ -12,8 +12,10 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const BUNDLE_MAGIC: &[u8; 4] = b"TAE1";
-const MANIFEST_AAD: &[u8] = b"TAE1-MANIFEST";
+const BUNDLE_MAGIC: &[u8; 4] = &[0x89, 0x54, 0x41, 0x01];
+const MANIFEST_AAD: &[u8] = &[
+    0x9c, 0x13, 0x4e, 0xa7, 0x55, 0x02, 0xd8, 0x61, 0x3b, 0xf0, 0x24, 0x7a,
+];
 
 struct AssetRecord {
     key: String,

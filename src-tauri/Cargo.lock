@@ -3479,6 +3479,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "walkdir",
+ "zeroize",
 ]
 
 [[package]]

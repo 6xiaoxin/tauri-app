@@ -32,6 +32,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 aes-gcm = "0.10"
 flate2 = "1.1"
+zeroize = "1.9"
 
 [profile.release]
 codegen-units = 1

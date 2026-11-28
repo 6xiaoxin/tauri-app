@@ -1,6 +1,6 @@
 {
   "name": "tauri-enterprise-app",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Enterprise-grade Tauri desktop application scaffold",
   "type": "module",
