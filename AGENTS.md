@@ -1,10 +1,27 @@
-# Repository quality contract
+# 仓库质量约定
 
-After changing source code or configuration, AI agents must run:
+修改源代码或配置后，AI 代理必须运行：
 
 1. `pnpm fix`
 2. `pnpm quality`
 
-Do not report completion while either command emits a warning or error. Never introduce
-`any`, suppress a TypeScript or ESLint error, or weaken a quality rule to make checks pass.
-When Rust files change, also run `pnpm rust:fmt` before `pnpm quality`.
+任一命令若仍有警告或错误，不得报告任务完成。禁止引入 `any`、压制 TypeScript 或 ESLint 错误，或放宽质量规则以通过检查。
+若改动了 Rust 文件，还需在 `pnpm quality` 之前先运行 `pnpm rust:fmt`。
+
+## Git 提交前缀规则
+
+提交信息使用 `type: 描述` 格式，`type` 必须选自下表：
+
+| 前缀        | 含义                                                       |
+| ----------- | ---------------------------------------------------------- |
+| `feat:`     | 新增功能，例如添加新的模块、页面或 API                     |
+| `fix:`      | 修复 bug，即修复代码中的错误或问题                         |
+| `refactor:` | 重构代码，优化结构、可读性或性能，但不添加新功能或修复 bug |
+| `docs:`     | 文档更新，包括修改文档内容、添加注释等                     |
+| `style:`    | 代码格式调整，如缩进、空格等，不改变代码功能               |
+| `test:`     | 测试相关更改，如添加或更新测试用例                         |
+| `chore:`    | 琐碎任务，如更新构建工具、文档生成等                       |
+| `perf:`     | 性能优化，改进代码性能                                     |
+| `build:`    | 构建相关改动，如升级构建脚本或依赖项                       |
+| `ci:`       | 持续集成相关更改，如添加 CI 配置文件                       |
+| `revert:`   | 撤销之前的提交，回到之前的状态                             |
